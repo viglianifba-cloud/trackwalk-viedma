@@ -725,13 +725,17 @@ button:focus-visible{outline:2px solid var(--sig);outline-offset:2px}
 #hint{position:absolute;left:8px;right:64px;bottom:34px;z-index:800;background:rgba(0,0,0,.75);padding:6px 10px;border-radius:8px;font-size:13px;display:none}
 /* marcadores */
 .pin{width:26px;height:26px;border-radius:50%;display:grid;place-items:center;font:800 13px system-ui,sans-serif;border:2px solid #fff;box-shadow:0 1px 4px rgba(0,0,0,.6)}
-.pin.F{background:var(--c);color:#fff}
-.pin.A{background:#fff;color:var(--c);border-color:var(--c);border-width:3px}
-.pin.V{width:18px;height:18px;font-size:10px;background:rgba(0,0,0,.7);color:var(--c);border-color:var(--c)}
+/* puntos: globito fuera de la pista + línea perpendicular */
+.pw{width:100%;height:100%;display:grid;place-items:center}
+.pill{display:flex;align-items:center;gap:4px;height:24px;padding:0 7px 0 3px;border-radius:12px;font:800 13px system-ui,sans-serif;white-space:nowrap;box-shadow:0 1px 4px rgba(0,0,0,.6);border:2px solid #fff}
+.pill i{font-style:normal;width:18px;height:18px;border-radius:50%;display:grid;place-items:center;font-size:12px}
+.pill.F{background:var(--c);color:#fff}.pill.F i{background:rgba(0,0,0,.25)}
+.pill.A{background:#fff;color:var(--c);border-color:var(--c)}.pill.A i{background:var(--c);color:#fff}
+.pill.V{height:20px;font-size:11px;background:rgba(0,0,0,.75);color:var(--c);border-color:var(--c);border-width:1.5px;padding-right:6px}.pill.V i{width:14px;height:14px;font-size:10px}
+.hide-lbl .pill b{display:none}.hide-lbl .pill{padding-right:3px}
 .lbl{background:rgba(0,0,0,.78)!important;color:#fff!important;border:0!important;box-shadow:none!important;font:700 12px system-ui,sans-serif;padding:1px 5px!important}
 .lbl::before{display:none}
 .hide-lbl .lbl{display:none}
-.hide-V .pin.V{display:none}
 .pin.S{width:20px;height:20px;font-size:11px;background:rgba(0,0,0,.7);color:var(--c);border:2px dashed var(--c)}
 .rc{background:rgba(0,0,0,.78)!important;border:1px dashed currentColor!important;box-shadow:none!important;font:700 12px system-ui,sans-serif;padding:1px 5px!important}
 .rc::before{display:none}
@@ -922,22 +926,36 @@ L.control.zoom({ position: 'bottomright' }).addTo(map);
 map.fitBounds(L.latLngBounds(D.ref), { padding: [10, 10] });
 
 const groups = {};
-const lblTxt = p => `${fmt(p.v)}`;
 for (const k of KEYS) {
   const c = D.cars[k], g = L.layerGroup().addTo(map);
   L.polyline(c.path, { color: c.color, weight: 3, opacity: .9 }).addTo(g);
   groups[k] = g;
 }
+/* Cada punto: línea fina perpendicular a la trayectoria del piloto (continua = frenaje, trazos = aceleración,
+   puntos = vel. mínima) y el globito con la letra y la velocidad fuera de la pista:
+   piloto A a la izquierda del sentido de marcha, piloto B a la derecha. */
+const HALF = 8; // metros de línea a cada lado del punto
+const vGroups = {}, PXY = {};
+for (const k of KEYS) { vGroups[k] = L.layerGroup().addTo(groups[k]); PXY[k] = D.cars[k].path.map(q => xy(q[0], q[1])); }
+function tangent(k, x, y) {
+  const P = PXY[k]; let bi = 0, bd = Infinity;
+  for (let i = 0; i < P.length; i++) { const d = (P[i][0] - x) ** 2 + (P[i][1] - y) ** 2; if (d < bd) { bd = d; bi = i; } }
+  const a = P[Math.max(0, bi - 3)], b = P[Math.min(P.length - 1, bi + 3)], tx = b[0] - a[0], ty = b[1] - a[1], n = Math.hypot(tx, ty) || 1;
+  return [tx / n, ty / n];
+}
 for (const p of PTS) {
-  const c = D.cars[p.k];
-  const icon = L.divIcon({ className: '', html: `<div class="pin ${p.type}" style="--c:${c.color}">${p.type}</div>`, iconSize: p.type === 'V' ? [18, 18] : [26, 26], iconAnchor: p.type === 'V' ? [9, 9] : [13, 13] });
-  const m = L.marker(p.ll, { icon, zIndexOffset: p.type === 'F' ? 500 : p.type === 'A' ? 400 : 100 }).addTo(groups[p.k]);
+  const c = D.cars[p.k], [x, y] = xy(p.ll[0], p.ll[1]), [tx, ty] = tangent(p.k, x, y);
+  const side = p.k === KA ? 1 : -1, nx = -ty * side, ny = tx * side;
+  const e1 = ll(x - nx * HALF, y - ny * HALF), e2 = ll(x + nx * HALF, y + ny * HALF);
+  const tgt = p.type === 'V' ? vGroups[p.k] : groups[p.k];
+  L.polyline([e1, e2], { color: c.color, weight: 2, opacity: .95, dashArray: p.type === 'A' ? '6 4' : p.type === 'V' ? '1 5' : null, lineCap: p.type === 'V' ? 'round' : 'butt', interactive: false }).addTo(tgt);
+  const w = p.type === 'V' ? 52 : 62, h = p.type === 'V' ? 22 : 26, ext = Math.abs(nx) * w / 2 + Math.abs(ny) * h / 2 + 3, dx = nx * ext, dy = -ny * ext;
+  const icon = L.divIcon({ className: '', html: `<div class="pw"><div class="pill ${p.type}" style="--c:${c.color}"><i>${p.type}</i><b class="num">${fmt(p.v)}</b></div></div>`, iconSize: [w, h], iconAnchor: [w / 2 - dx, h / 2 - dy] });
+  const m = L.marker(e2, { icon, zIndexOffset: p.type === 'F' ? 500 : p.type === 'A' ? 400 : 100 }).addTo(tgt);
   const other = PTS.find(q => q.type === p.type && q.ci === p.ci && q.k !== p.k);
   let cmp = '';
   if (other) { const dd = p.s - other.s; cmp = `<br>${Math.abs(dd) < 1 ? 'Mismo punto que' : fmt(Math.abs(dd)) + ' m ' + (dd < 0 ? 'antes' : 'después') + ' que'} ${name(other.k)} (${fmt(other.v)} km/h)`; }
   m.bindPopup(`<b style="color:${c.color}">${c.driver}</b><br>${TYPE[p.type]} · ${D.corners[p.ci].name}<br><b>${fmt(p.v)} km/h</b>${p.g ? ' · pico ' + fmt(p.g, 2) + ' g' : ''}<br>s = ${fmt(p.s)} m${cmp}`);
-  if (p.type !== 'V') m.bindTooltip(lblTxt(p), { permanent: true, direction: p.k === KA ? 'left' : 'right', offset: p.k === KA ? [-12, 0] : [12, 0], className: 'lbl' });
-  p.marker = m;
 }
 /* ---------- radio de curva ---------- */
 document.head.insertAdjacentHTML('beforeend', `<style>${KEYS.map(k => `.rc-${k}{color:${D.cars[k].color}!important}`).join('')}</style>`);
@@ -1232,7 +1250,7 @@ $('tC').innerHTML = D.corners.map((c, i) => {
 $('tC').onclick = e => { const b = e.target.closest('[data-go]'); if (!b) return; const c = D.corners[+b.dataset.go]; const pts = PTS.filter(p => p.ci === +b.dataset.go).map(p => p.ll); map.fitBounds(pts, { padding: [40, 40], maxZoom: 19 }); st.follow = false; $('followBtn').classList.remove('on'); $('sheet').classList.remove('on'); if (st.sim) simTo(Math.max(0, c.s - 60)); };
 $('layerCks').innerHTML = KEYS.map(k => `<label class="ck"><input type="checkbox" data-k="${k}" checked> <span style="color:${D.cars[k].color};font-weight:700">${esc(D.cars[k].driver)}</span></label>`).join('');
 $('layerCks').onchange = e => { const k = e.target.dataset.k, on = e.target.checked; for (const g of [[groups[k], map], [rGroups[k], radV], [sGroups[k], radS]]) on ? g[0].addTo(g[1]) : g[1].removeLayer(g[0]); };
-$('ckV').onchange = e => map.getContainer().classList.toggle('hide-V', !e.target.checked);
+$('ckV').onchange = e => { for (const k of KEYS) e.target.checked ? groups[k].addLayer(vGroups[k]) : groups[k].removeLayer(vGroups[k]); };
 $('ckLbl').onchange = zoomLabels;
 $('ckR').onchange = e => e.target.checked ? radV.addTo(map) : map.removeLayer(radV);
 $('ckRS').onchange = e => e.target.checked ? radS.addTo(map) : map.removeLayer(radS);
