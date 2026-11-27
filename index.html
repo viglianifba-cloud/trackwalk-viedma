@@ -892,7 +892,6 @@ for (const k of KEYS) {
   L.polyline(c.path, { color: c.color, weight: 3, opacity: .9 }).addTo(g);
   groups[k] = g;
 }
-const refLine = L.polyline(D.ref, { color: '#fff', weight: 1, opacity: .35, dashArray: '4 6' }).addTo(map);
 for (const p of PTS) {
   const c = D.cars[p.k];
   const icon = L.divIcon({ className: '', html: `<div class="pin ${p.type}" style="--c:${c.color}">${p.type}</div>`, iconSize: p.type === 'V' ? [18, 18] : [26, 26], iconAnchor: p.type === 'V' ? [9, 9] : [13, 13] });
@@ -910,7 +909,6 @@ map.on('zoomend', zoomLabels);
 const me = L.marker([0, 0], { icon: L.divIcon({ className: '', html: '<div class="me"></div>', iconSize: [20, 20], iconAnchor: [10, 10] }), zIndexOffset: 1000 });
 const meAcc = L.circle([0, 0], { radius: 1, color: '#0a84ff', weight: 1, fillOpacity: .12 });
 const onTrack = L.circleMarker([0, 0], { radius: 5, color: '#ffd60a', weight: 2, fillOpacity: 1 });
-const trail = L.polyline([], { color: '#fff', weight: 2, opacity: .8, dashArray: '2 5' }).addTo(map);
 map.on('dragstart', () => { if (st.gps) { st.follow = false; $('followBtn').classList.remove('on'); } });
 
 /* ---------- proyección sobre la referencia ---------- */
@@ -947,7 +945,6 @@ function setPos(lat, lon, accM) {
   me.setLatLng([lat, lon]); if (!map.hasLayer(me)) me.addTo(map);
   if (accM != null) { meAcc.setLatLng([lat, lon]).setRadius(accM); if (!map.hasLayer(meAcc)) meAcc.addTo(map); }
   onTrack.setLatLng(p.ll); if (!map.hasLayer(onTrack)) onTrack.addTo(map);
-  if (st.gps) trail.addLatLng([lat, lon]);
   if (st.follow && !st.calMode) { if (map.getZoom() < 17) map.setView([lat, lon], 18, { animate: false }); else map.panTo([lat, lon], { animate: false }); }
   render(); checkAlerts(jump);
 }
