@@ -717,6 +717,11 @@ button:focus-visible{outline:2px solid var(--sig);outline-offset:2px}
 #alert.show{display:block;animation:pop .25s ease-out}
 @keyframes pop{from{transform:translateX(-50%) scale(.85);opacity:0}}
 @media (prefers-reduced-motion:reduce){#alert.show{animation:none}}
+#cross{position:absolute;left:50%;top:50%;width:44px;height:44px;transform:translate(-50%,-50%);z-index:850;pointer-events:none;display:none}
+#cross::before,#cross::after{content:'';position:absolute;background:var(--sig);box-shadow:0 0 0 1px #000}
+#cross::before{left:21px;top:0;width:2px;height:44px}#cross::after{top:21px;left:0;height:2px;width:44px}
+#calBar{position:absolute;left:8px;right:64px;bottom:34px;z-index:860;background:rgba(10,12,15,.94);border:1px solid var(--sig);border-radius:12px;padding:10px;display:none;gap:8px;flex-direction:column}
+#calBar.on{display:flex}#calBar .row button{flex:1}
 #hint{position:absolute;left:8px;right:64px;bottom:34px;z-index:800;background:rgba(0,0,0,.75);padding:6px 10px;border-radius:8px;font-size:13px;display:none}
 /* marcadores */
 .pin{width:26px;height:26px;border-radius:50%;display:grid;place-items:center;font:800 13px system-ui,sans-serif;border:2px solid #fff;box-shadow:0 1px 4px rgba(0,0,0,.6)}
@@ -764,6 +769,8 @@ input[type=number]{font-size:16px;width:80px;padding:6px;border-radius:6px;borde
     </div>
     <div id="alert"></div>
     <div id="hint"></div>
+    <div id="cross"></div>
+    <div id="calBar"><div style="font-size:14px">Mové el mapa hasta que la <b style="color:var(--sig)">mira amarilla</b> quede justo donde estás parado. Usá mucho zoom.</div><div class="small" id="calInfo"></div><div class="row"><button class="btn" id="calCancel">Cancelar</button><button class="btn" id="calOk" style="background:var(--sig);color:#111;border-color:var(--sig)">Confirmar</button></div></div>
   </div>
   <div id="panel">
     <div class="row" style="justify-content:space-between">
@@ -824,7 +831,8 @@ const REF = D.ref.map(p => xy(p[0], p[1]));
 const NR = REF.length;
 const refS = i => (i % NR) * ST;
 const st = { s: null, idx: null, raw: null, fix: null, acc: null, gps: false, sim: false, follow: true, cal: [0, 0], calMode: false, hist: [], dir: 1, alerted: {}, vib: true, alertM: 15, wake: null };
-try { const c = JSON.parse(localStorage.getItem('tw_cal') || 'null'); if (c) st.cal = c; } catch (e) {}
+st.rawHist = [];
+try { localStorage.removeItem('tw_cal'); const c = JSON.parse(localStorage.getItem('tw_cal2') || 'null'); if (c && Date.now() - c.t < 3 * 3600e3) st.cal = c.c; } catch (e) {}
 const $ = id => document.getElementById(id);
 const fmt = (v, d = 0) => v == null || isNaN(v) ? '—' : v.toLocaleString('es-AR', { minimumFractionDigits: d, maximumFractionDigits: d });
 const sgn = (v, d) => (v > 0 ? '+' : v < 0 ? '−' : '') + fmt(Math.abs(v), d);
@@ -940,7 +948,7 @@ function setPos(lat, lon, accM) {
   if (accM != null) { meAcc.setLatLng([lat, lon]).setRadius(accM); if (!map.hasLayer(meAcc)) meAcc.addTo(map); }
   onTrack.setLatLng(p.ll); if (!map.hasLayer(onTrack)) onTrack.addTo(map);
   if (st.gps) trail.addLatLng([lat, lon]);
-  if (st.follow) { if (map.getZoom() < 17) map.setView([lat, lon], 18, { animate: false }); else map.panTo([lat, lon], { animate: false }); }
+  if (st.follow && !st.calMode) { if (map.getZoom() < 17) map.setView([lat, lon], 18, { animate: false }); else map.panTo([lat, lon], { animate: false }); }
   render(); checkAlerts(jump);
 }
 function cornerAt(s) {
@@ -1079,8 +1087,9 @@ $('gpsBtn').onclick = () => {
   watch = navigator.geolocation.watchPosition(pos => {
     const { latitude, longitude, accuracy } = pos.coords;
     st.raw = [latitude, longitude];
+    { const [rx0, ry0] = xy(latitude, longitude), now = Date.now(); st.rawHist.push({ x: rx0, y: ry0, a: accuracy, t: now }); st.rawHist = st.rawHist.filter(h => now - h.t < 8000); }
     const [x, y] = xy(latitude, longitude), c = ll(x + st.cal[0], y + st.cal[1]);
-    $('gpsChip').textContent = `GPS ±${fmt(accuracy)} m`;
+    $('gpsChip').textContent = `GPS ±${fmt(accuracy)} m` + (Math.hypot(...st.cal) > 0.05 ? ' · cal' : '');
     $('gpsChip').className = 'chip ' + (accuracy <= 5 ? 'good' : 'warn');
     setPos(c[0], c[1], accuracy);
   }, err => { $('gpsChip').textContent = 'GPS: ' + (err.code === 1 ? 'permiso denegado' : 'sin señal'); $('gpsChip').className = 'chip warn'; }, { enableHighAccuracy: true, maximumAge: 0, timeout: 20000 });
@@ -1091,20 +1100,36 @@ function hint(t, ms = 5000) { const h = $('hint'); h.textContent = t; h.style.di
 /* ---------- calibración ---------- */
 function calText() { const m = Math.hypot(st.cal[0], st.cal[1]); $('calMsg').textContent = m < 0.05 ? 'Sin corrección aplicada.' : `Corrección aplicada: ${fmt(m, 1)} m (E ${sgn(st.cal[0], 1)} m, N ${sgn(st.cal[1], 1)} m).`; }
 calText();
+function calSave() { try { localStorage.setItem('tw_cal2', JSON.stringify({ c: st.cal, t: Date.now() })); } catch (e) {} }
+function calAvg() { const h = st.rawHist.slice(-6); if (!h.length) return null; return [h.reduce((s, q) => s + q.x, 0) / h.length, h.reduce((s, q) => s + q.y, 0) / h.length, h.reduce((s, q) => s + q.a, 0) / h.length]; }
+function calInfo() {
+  const av = calAvg(); if (!av) return;
+  const c = map.getCenter(), [tx, ty] = xy(c.lat, c.lng), d = Math.hypot(tx - av[0], ty - av[1]);
+  $('calInfo').textContent = `Corrección resultante: ${fmt(d, 1)} m` + (d > 40 ? ' (demasiado grande)' : '');
+}
+function calEnd() { st.calMode = false; $('calBtn').classList.remove('on'); $('calBar').classList.remove('on'); $('cross').style.display = 'none'; map.off('move', calInfo); }
 $('calBtn').onclick = () => {
+  if (st.calMode) { calEnd(); return; }
   if (!st.gps || !st.raw) { hint('Primero iniciá el GPS. Después pará en un punto que reconozcas en la imagen (línea de largada, un piano) y tocá Calib.'); return; }
-  st.calMode = !st.calMode; $('calBtn').classList.toggle('on', st.calMode);
-  if (st.calMode) { st.follow = false; $('followBtn').classList.remove('on'); hint('Tocá en el mapa el lugar exacto donde estás parado.', 0); } else $('hint').style.display = 'none';
+  const av = calAvg(), dTrack = project(av[0], av[1], null).d;
+  if (dTrack > 500) { hint(`Estás a ${dTrack > 2000 ? fmt(dTrack / 1000, 1) + ' km' : fmt(dTrack) + ' m'} de la pista. La calibración solo se puede hacer en el autódromo.`, 7000); return; }
+  if (av[2] > 12) { hint(`El GPS todavía tiene ±${fmt(av[2])} m de error. Esperá a que baje de 10 m para calibrar.`, 7000); return; }
+  st.calMode = true; st.follow = false; $('followBtn').classList.remove('on'); $('calBtn').classList.add('on');
+  const p = ll(av[0], av[1]); map.setView(p, 20, { animate: false });
+  $('cross').style.display = 'block'; $('calBar').classList.add('on'); $('hint').style.display = 'none';
+  map.on('move', calInfo); calInfo();
 };
-$('calReset').onclick = () => { st.cal = [0, 0]; try { localStorage.removeItem('tw_cal'); } catch (e) {} calText(); };
+$('calCancel').onclick = calEnd;
+$('calOk').onclick = () => {
+  const av = calAvg(), c = map.getCenter(), [tx, ty] = xy(c.lat, c.lng), off = [tx - av[0], ty - av[1]], d = Math.hypot(...off);
+  if (d > 40) { hint(`La corrección da ${fmt(d)} m, demasiado para un error de GPS. Revisá que la mira esté sobre tu posición.`, 7000); return; }
+  st.cal = off; calSave(); calEnd(); calText();
+  hint(`Corrección de ${fmt(d, 1)} m aplicada. Vale por 3 horas.`);
+  const q = ll(st.rawHist[st.rawHist.length - 1].x + off[0], st.rawHist[st.rawHist.length - 1].y + off[1]); setPos(q[0], q[1], st.acc);
+};
+$('calReset').onclick = () => { st.cal = [0, 0]; try { localStorage.removeItem('tw_cal2'); } catch (e) {} calText(); hint('Corrección quitada.'); };
 map.on('click', e => {
-  if (st.calMode && st.raw) {
-    const [tx, ty] = xy(e.latlng.lat, e.latlng.lng), [rx, ry] = xy(st.raw[0], st.raw[1]);
-    st.cal = [tx - rx, ty - ry]; try { localStorage.setItem('tw_cal', JSON.stringify(st.cal)); } catch (er) {}
-    st.calMode = false; $('calBtn').classList.remove('on'); calText();
-    hint(`Corrección de ${fmt(Math.hypot(...st.cal), 1)} m aplicada.`);
-    setPos(e.latlng.lat, e.latlng.lng, st.acc);
-  } else if (st.sim) {
+  if (st.sim && !st.calMode) {
     const p = project(...xy(e.latlng.lat, e.latlng.lng), null); st.idx = p.idx; setPos(p.ll[0], p.ll[1], null);
   }
 });
