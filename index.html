@@ -797,6 +797,10 @@ input[type=number]{font-size:16px;width:80px;padding:6px;border-radius:6px;borde
     <h4>Alertas</h4>
     <label class="ck"><input type="checkbox" id="ckVib" checked> Vibrar al acercarse a un punto</label>
     <label class="ck">Avisar a <input type="number" id="alertM" value="15" min="3" max="60" inputmode="numeric"> metros del punto</label>
+    <h4>Imagen satelital</h4>
+    <label class="ck"><input type="radio" name="src" value="esri"> Esri World Imagery</label>
+    <label class="ck"><input type="radio" name="src" value="clarity"> Esri Clarity (más nítida en algunas zonas)</label>
+    <p class="small" id="srcInfo"></p>
     <h4>Mapa sin señal</h4>
     <p class="small">Con conexión, guardá las imágenes satelitales del autódromo en el teléfono (unas 600 imágenes, ~15 MB). Después el mapa funciona sin datos móviles.</p>
     <button class="btn" id="cacheBtn" style="width:100%">Guardar mapa para usar sin señal</button>
@@ -866,8 +870,13 @@ const TYPE = { F: 'Frenaje', A: 'Aceleración', V: 'Vel. mínima' };
 const ahead = (from, to) => st.dir > 0 ? ((to - from) % LEN + LEN) % LEN : ((from - to) % LEN + LEN) % LEN;
 
 /* ---------- mapa ---------- */
-const map = L.map('map', { zoomControl: false, attributionControl: true, maxZoom: 21, tap: true });
-const TILE = 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}';
+const map = L.map('map', { zoomControl: false, attributionControl: true, maxZoom: 23, zoomSnap: 0.5, zoomDelta: 1 });
+const SRC = {
+  esri: { name: 'Esri World Imagery', base: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/' },
+  clarity: { name: 'Esri Clarity (más nítida en algunas zonas)', base: 'https://clarity.maptiles.arcgis.com/arcgis/rest/services/World_Imagery/MapServer/' }
+};
+let srcKey = 'esri'; try { srcKey = localStorage.getItem('tw_src') || 'esri'; if (!SRC[srcKey]) srcKey = 'esri'; } catch (e) {}
+let TILE = SRC[srcKey].base + 'tile/{z}/{y}/{x}', NATIVE = 19, satLayer = null;
 const CN = 'tw-tiles-v1';
 const Sat = L.TileLayer.extend({
   createTile(coords, done) {
@@ -881,7 +890,28 @@ const Sat = L.TileLayer.extend({
     return img;
   }
 });
-new Sat(TILE, { maxNativeZoom: 19, maxZoom: 21, attribution: 'Imágenes © Esri, Maxar, Earthstar Geographics' }).addTo(map);
+/* zoom máximo con imagen real en el autódromo: se consulta al servidor; más allá se amplía la última imagen disponible */
+async function nativeZoom(base) {
+  const c = L.latLngBounds(D.ref).getCenter();
+  for (let z = 20; z >= 15; z--) {
+    const pt = map.project(c, z).divideBy(256).floor();
+    try {
+      const r = await fetch(`${base}tilemap/${z}/${pt.y}/${pt.x}/1/1?f=json`, { mode: 'cors' });
+      const j = await r.json();
+      if (j && j.data && j.data[0]) return z;
+    } catch (e) { return 19; }
+  }
+  return 17;
+}
+async function setSource(key) {
+  srcKey = key; TILE = SRC[key].base + 'tile/{z}/{y}/{x}';
+  try { localStorage.setItem('tw_src', key); } catch (e) {}
+  const mk = nz => { if (satLayer) map.removeLayer(satLayer); satLayer = new Sat(TILE, { maxNativeZoom: nz, maxZoom: 23, attribution: 'Imágenes © Esri, Maxar, Earthstar Geographics' }).addTo(map); satLayer.bringToBack(); };
+  mk(NATIVE = 18);
+  NATIVE = await nativeZoom(SRC[key].base); mk(NATIVE);
+  const el = document.getElementById('srcInfo'); if (el) el.textContent = `Imagen real hasta zoom ${NATIVE}; más cerca se amplía (podés llegar a zoom 23).`;
+}
+setSource(srcKey);
 L.control.zoom({ position: 'bottomright' }).addTo(map);
 map.fitBounds(L.latLngBounds(D.ref), { padding: [10, 10] });
 
@@ -1112,7 +1142,7 @@ $('calBtn').onclick = () => {
   if (dTrack > 500) { hint(`Estás a ${dTrack > 2000 ? fmt(dTrack / 1000, 1) + ' km' : fmt(dTrack) + ' m'} de la pista. La calibración solo se puede hacer en el autódromo.`, 7000); return; }
   if (av[2] > 12) { hint(`El GPS todavía tiene ±${fmt(av[2])} m de error. Esperá a que baje de 10 m para calibrar.`, 7000); return; }
   st.calMode = true; st.follow = false; $('followBtn').classList.remove('on'); $('calBtn').classList.add('on');
-  const p = ll(av[0], av[1]); map.setView(p, 20, { animate: false });
+  const p = ll(av[0], av[1]); map.setView(p, 21, { animate: false });
   $('cross').style.display = 'block'; $('calBar').classList.add('on'); $('hint').style.display = 'none';
   map.on('move', calInfo); calInfo();
 };
@@ -1170,6 +1200,7 @@ $('layerCks').innerHTML = KEYS.map(k => `<label class="ck"><input type="checkbox
 $('layerCks').onchange = e => { const k = e.target.dataset.k; e.target.checked ? groups[k].addTo(map) : map.removeLayer(groups[k]); };
 $('ckV').onchange = e => map.getContainer().classList.toggle('hide-V', !e.target.checked);
 $('ckLbl').onchange = zoomLabels;
+document.querySelectorAll('input[name=src]').forEach(r => { r.checked = r.value === srcKey; r.onchange = () => setSource(r.value); });
 $('ckVib').onchange = e => st.vib = e.target.checked;
 $('alertM').onchange = e => st.alertM = Math.max(3, Math.min(60, +e.target.value || 15));
 $('tI').innerHTML = `<h4>Vueltas comparadas</h4><table><thead><tr><th>Piloto</th><th>Sesión</th><th>Vuelta</th></tr></thead><tbody>${KEYS.map(k => { const c = D.cars[k]; return `<tr><td style="color:${c.color};font-weight:700">${esc(c.driver)}</td><td>${esc(c.series)} · ${esc(c.session)}<br><span class="small">${esc(c.date)} ${esc(c.time)}</span></td><td class="num">${fmt(c.laptime, 3)} s</td></tr>`; }).join('')}</tbody></table>
@@ -1189,8 +1220,9 @@ $('cacheBtn').onclick = async () => {
   const msg = t => $('cacheMsg').textContent = t;
   if (!window.caches) { msg('Este navegador no permite guardar el mapa. Abrí la app desde una dirección https://'); return; }
   const bb = L.latLngBounds(D.ref).pad(0.12), urls = [];
-  for (let z = 14; z <= 19; z++) {
+  for (let z = 14; z <= 20; z++) {
     const a = map.project(bb.getNorthWest(), z).divideBy(256).floor(), b = map.project(bb.getSouthEast(), z).divideBy(256).floor();
+    if (z > NATIVE) continue;
     for (let x = a.x; x <= b.x; x++) for (let y = a.y; y <= b.y; y++) urls.push(TILE.replace('{z}', z).replace('{y}', y).replace('{x}', x));
   }
   $('cacheBtn').disabled = true;
